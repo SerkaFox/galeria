@@ -198,7 +198,7 @@ public class PdfActivity extends Activity implements PdfPageView.Host {
         pinch = new PinchFrame(this);
         pinch.minFactor = 1f / MAX_ZOOM;
         pinch.maxFactor = MAX_ZOOM;
-        hscroll = new HorizontalScrollView(this);
+        hscroll = new WideScrollView(this);
         hscroll.setFillViewport(true);
         hscroll.setHorizontalScrollBarEnabled(false);
         list = new RecyclerView(this);
