@@ -50,6 +50,7 @@ import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -171,11 +172,11 @@ public class PhotoEditActivity extends Activity {
         overlay = new CropOverlay(this);
         stage.addView(overlay, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         draw = new DrawOverlay(this);
+        draw.color = prefs().getInt("draw_color", draw.color);
+        draw.width = prefs().getFloat("draw_width", draw.width);
+        draw.tool = prefs().getInt("draw_tool", draw.tool);
         draw.setListener(() -> {
-            if (tab == 3) {
-                panel.removeAllViews();
-                buildDrawPanel();
-            }
+            if (tab == 3) rebuildDrawPanel();
         });
         stage.addView(draw, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         image.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> syncOverlay());
@@ -268,7 +269,8 @@ public class PhotoEditActivity extends Activity {
         tools.addView(iconButton(R.drawable.ic_rotate, "Повернуть влево", v -> rotate(270)));
         tools.addView(iconButton(R.drawable.ic_rotate, "Повернуть вправо", v -> rotate(90)));
         ((ImageButton) tools.getChildAt(0)).setScaleX(-1f);
-        tools.addView(iconButton(R.drawable.ic_aspect, "Отразить", v -> flip()));
+        tools.addView(iconButton(R.drawable.ic_flip, "Отразить слева направо", v -> flip()));
+        tools.addView(iconButton(R.drawable.ic_flip_v, "Отразить сверху вниз", v -> flipVertical()));
         panel.addView(tools);
         HorizontalScrollView scroll = new HorizontalScrollView(this);
         scroll.setHorizontalScrollBarEnabled(false);
@@ -389,61 +391,206 @@ public class PhotoEditActivity extends Activity {
     private static final float[] WIDTHS = {0.006f, 0.011f, 0.018f};
 
     private void buildDrawPanel() {
+        LinearLayout first = new LinearLayout(this);
+        first.setGravity(Gravity.CENTER_VERTICAL);
+        ImageButton undo = iconButton(R.drawable.ic_undo, "Убрать последнее", v -> draw.undo());
+        undo.setAlpha(draw.shapes.isEmpty() ? 0.35f : 1f);
+        first.addView(undo);
         HorizontalScrollView scroll = new HorizontalScrollView(this);
         scroll.setHorizontalScrollBarEnabled(false);
         LinearLayout tools = new LinearLayout(this);
-        tools.setPadding(Ui.dp(this, 12), Ui.dp(this, 6), Ui.dp(this, 12), Ui.dp(this, 6));
+        tools.setPadding(0, Ui.dp(this, 6), Ui.dp(this, 12), Ui.dp(this, 6));
         for (int i = 0; i < TOOL_NAMES.length; i++) {
             int t = i;
             tools.addView(chip(TOOL_NAMES[i], draw.tool == i, v -> {
                 draw.tool = t;
-                panel.removeAllViews();
-                buildDrawPanel();
+                prefs().edit().putInt("draw_tool", t).apply();
+                rebuildDrawPanel();
             }));
         }
         scroll.addView(tools);
-        panel.addView(scroll);
+        first.addView(scroll, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        panel.addView(first);
 
-        LinearLayout row = new LinearLayout(this);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(Ui.dp(this, 10), Ui.dp(this, 2), Ui.dp(this, 4), Ui.dp(this, 2));
-        for (int c : INK) {
-            View dot = new View(this);
-            dot.setBackgroundResource(R.drawable.check_bg);
-            dot.setBackgroundTintList(ColorStateList.valueOf(c));
-            float sc = c == draw.color ? 1.3f : 0.85f;
-            dot.setScaleX(sc);
-            dot.setScaleY(sc);
-            dot.setOnClickListener(v -> {
-                draw.color = c;
-                panel.removeAllViews();
-                buildDrawPanel();
-            });
-            int s = Ui.dp(this, 24);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(s, s);
-            lp.setMargins(Ui.dp(this, 3), 0, Ui.dp(this, 3), 0);
-            row.addView(dot, lp);
+        LinearLayout second = new LinearLayout(this);
+        second.setGravity(Gravity.CENTER_VERTICAL);
+        HorizontalScrollView colorScroll = new HorizontalScrollView(this);
+        colorScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout colors = new LinearLayout(this);
+        colors.setGravity(Gravity.CENTER_VERTICAL);
+        colors.setPadding(Ui.dp(this, 10), Ui.dp(this, 4), Ui.dp(this, 4), Ui.dp(this, 4));
+        // Your own recent colours first — they're the quick-access ones; the base set follows.
+        java.util.List<Integer> recent = recentColors();
+        for (int c : recent) colors.addView(colorDot(c));
+        if (!recent.isEmpty()) {
+            View sep = new View(this);
+            sep.setBackgroundColor(0x44FFFFFF);
+            LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(Ui.dp(this, 1), Ui.dp(this, 22));
+            sl.setMargins(Ui.dp(this, 5), 0, Ui.dp(this, 5), 0);
+            colors.addView(sep, sl);
         }
-        View spacer = new View(this);
-        row.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1));
+        for (int c : INK) colors.addView(colorDot(c));
+        // Any colour: a rainbow ring that opens the picker.
+        android.graphics.drawable.GradientDrawable rainbow = new android.graphics.drawable.GradientDrawable();
+        rainbow.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        rainbow.setGradientType(android.graphics.drawable.GradientDrawable.SWEEP_GRADIENT);
+        rainbow.setColors(new int[]{0xFFFF0000, 0xFFFFFF00, 0xFF00FF00, 0xFF00FFFF, 0xFF0000FF, 0xFFFF00FF, 0xFFFF0000});
+        ImageView palette = new ImageView(this);
+        palette.setBackground(rainbow);
+        palette.setImageResource(R.drawable.ic_add);
+        palette.setImageTintList(ColorStateList.valueOf(Color.WHITE));
+        int pp = Ui.dp(this, 4);
+        palette.setPadding(pp, pp, pp, pp);
+        palette.setContentDescription("Любой цвет");
+        palette.setTooltipText("Любой цвет");
+        palette.setOnClickListener(v -> pickColor());
+        int ps = Ui.dp(this, 28);
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(ps, ps);
+        plp.setMargins(Ui.dp(this, 6), 0, Ui.dp(this, 6), 0);
+        colorScroll.addView(colors);
+        second.addView(colorScroll, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        // Outside the scrolling row so it never slides off screen.
+        second.addView(palette, plp);
         for (int i = 0; i < WIDTHS.length; i++) {
             float w = WIDTHS[i];
             View line = new View(this);
             line.setBackgroundColor(w == draw.width ? 0xFF7AA7FF : 0x99FFFFFF);
             int lh = Ui.dp(this, 2 + i * 2);
             FrameLayout hit = new FrameLayout(this);
+            hit.setContentDescription("Толщина " + (i + 1));
             hit.setOnClickListener(v -> {
                 draw.width = w;
-                panel.removeAllViews();
-                buildDrawPanel();
+                prefs().edit().putFloat("draw_width", w).apply();
+                rebuildDrawPanel();
             });
             hit.addView(line, new FrameLayout.LayoutParams(Ui.dp(this, 22), lh, Gravity.CENTER));
-            row.addView(hit, new LinearLayout.LayoutParams(Ui.dp(this, 30), Ui.dp(this, 40)));
+            second.addView(hit, new LinearLayout.LayoutParams(Ui.dp(this, 32), Ui.dp(this, 40)));
         }
-        ImageButton undo = iconButton(R.drawable.ic_undo, "Убрать последнее", v -> draw.undo());
-        undo.setAlpha(draw.shapes.isEmpty() ? 0.35f : 1f);
-        row.addView(undo);
-        panel.addView(row);
+        View end = new View(this);
+        second.addView(end, new LinearLayout.LayoutParams(Ui.dp(this, 8), 1));
+        panel.addView(second);
+    }
+
+    private void rebuildDrawPanel() {
+        panel.removeAllViews();
+        buildDrawPanel();
+    }
+
+    private View colorDot(int c) {
+        View dot = new View(this);
+        dot.setBackgroundResource(R.drawable.check_bg);
+        dot.setBackgroundTintList(ColorStateList.valueOf(c));
+        boolean sel = c == draw.color;
+        dot.setScaleX(sel ? 1.25f : 0.85f);
+        dot.setScaleY(sel ? 1.25f : 0.85f);
+        if (sel) dot.setElevation(Ui.dp(this, 3));
+        dot.setOnClickListener(v -> setInk(c));
+        int s = Ui.dp(this, 26);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(s, s);
+        lp.setMargins(Ui.dp(this, 4), 0, Ui.dp(this, 4), 0);
+        dot.setLayoutParams(lp);
+        return dot;
+    }
+
+    private void setInk(int c) {
+        draw.color = c;
+        prefs().edit().putInt("draw_color", c).apply();
+        rebuildDrawPanel();
+    }
+
+    private android.content.SharedPreferences prefs() {
+        return getSharedPreferences("editor", MODE_PRIVATE);
+    }
+
+    /** Custom colours picked earlier, newest first (the six base colours aren't repeated). */
+    private java.util.List<Integer> recentColors() {
+        java.util.List<Integer> out = new ArrayList<>();
+        for (String part : prefs().getString("draw_recent", "").split(",")) {
+            if (part.isEmpty()) continue;
+            try {
+                out.add((int) Long.parseLong(part, 16));
+            } catch (NumberFormatException ignored) {
+                // skip junk
+            }
+        }
+        return out;
+    }
+
+    private void rememberColor(int c) {
+        for (int base : INK) if (base == c) return;
+        java.util.List<Integer> list = recentColors();
+        list.remove(Integer.valueOf(c));
+        list.add(0, c);
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < list.size() && i < 4; i++) {
+            if (sb.length() > 0) sb.append(',');
+            sb.append(Integer.toHexString(list.get(i)));
+        }
+        prefs().edit().putString("draw_recent", sb.toString()).apply();
+    }
+
+    private void pickColor() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int p = Ui.dp(this, 20);
+        box.setPadding(p, Ui.dp(this, 8), p, 0);
+        ColorPickerView picker = new ColorPickerView(this);
+        picker.setColor(draw.color);
+        box.addView(picker);
+        LinearLayout info = new LinearLayout(this);
+        info.setGravity(Gravity.CENTER_VERTICAL);
+        info.setPadding(0, Ui.dp(this, 12), 0, 0);
+        View swatch = new View(this);
+        swatch.setBackgroundResource(R.drawable.check_bg);
+        swatch.setBackgroundTintList(ColorStateList.valueOf(draw.color));
+        info.addView(swatch, new LinearLayout.LayoutParams(Ui.dp(this, 36), Ui.dp(this, 36)));
+        android.widget.EditText hex = new android.widget.EditText(this);
+        hex.setSingleLine(true);
+        hex.setText(hexOf(draw.color));
+        hex.setTypeface(android.graphics.Typeface.MONOSPACE);
+        LinearLayout.LayoutParams hl = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+        hl.setMargins(Ui.dp(this, 14), 0, 0, 0);
+        info.addView(hex, hl);
+        box.addView(info);
+        boolean[] typing = {false};
+        picker.setListener(c -> {
+            swatch.setBackgroundTintList(ColorStateList.valueOf(c));
+            if (!typing[0]) hex.setText(hexOf(c));
+        });
+        hex.addTextChangedListener(new android.text.TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence t, int a, int b, int c) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence t, int a, int b, int c) {
+            }
+
+            @Override
+            public void afterTextChanged(android.text.Editable e) {
+                String v = e.toString().trim().replace("#", "");
+                if (!v.matches("[0-9a-fA-F]{6}")) return;
+                int c = 0xFF000000 | Integer.parseInt(v, 16);
+                typing[0] = true;
+                picker.setColor(c);
+                swatch.setBackgroundTintList(ColorStateList.valueOf(c));
+                typing[0] = false;
+            }
+        });
+        new AlertDialog.Builder(this)
+                .setTitle("Цвет")
+                .setView(box)
+                .setPositiveButton("Выбрать", (d, w) -> {
+                    int c = picker.getColor() | 0xFF000000;
+                    rememberColor(c);
+                    setInk(c);
+                })
+                .setNegativeButton("Отмена", null)
+                .show();
+    }
+
+    private static String hexOf(int c) {
+        return String.format(Locale.US, "#%06X", c & 0xFFFFFF);
     }
 
     // --- edit state ---
@@ -466,6 +613,17 @@ public class PhotoEditActivity extends Activity {
         crop = overlay.getCrop();
         crop = new RectF(1 - crop.right, crop.top, 1 - crop.left, crop.bottom);
         flipped = !flipped;
+        rebuildRotated();
+        overlay.setCrop(crop);
+        updatePreview();
+    }
+
+    /** A vertical mirror is a horizontal one plus a half turn, so it needs no state of its own. */
+    private void flipVertical() {
+        crop = overlay.getCrop();
+        crop = new RectF(crop.left, 1 - crop.bottom, crop.right, 1 - crop.top);
+        flipped = !flipped;
+        rotation = (rotation + 180) % 360;
         rebuildRotated();
         overlay.setCrop(crop);
         updatePreview();
