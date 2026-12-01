@@ -43,6 +43,7 @@ import java.util.concurrent.Executors;
 /** Full-screen swipeable viewer. Also handles "open image with…" from other apps. */
 public class ViewerActivity extends Activity {
     private static final String TAG = "Viewer";
+    private static final int RC_PHOTO_EDIT = 301;
 
     // The list can be thousands of items: too big for an Intent, so it is handed over in memory.
     private static List<MediaItem> pendingItems;
@@ -166,7 +167,8 @@ public class ViewerActivity extends Activity {
             addAction(m.favorite ? R.drawable.ic_favorite : R.drawable.ic_favorite_border,
                     m.favorite ? "В избранном" : "Избранное", v -> MediaActions.favorite(this, one, !m.favorite));
         }
-        if (!m.video) addAction(R.drawable.ic_edit, "Изменить", v -> MediaActions.edit(this, m));
+        if (!m.video) addAction(R.drawable.ic_edit, "Изменить", v -> startActivityForResult(
+                new Intent(this, PhotoEditActivity.class).setDataAndType(m.uri, m.mime), RC_PHOTO_EDIT));
         if (m.inStore()) addAction(R.drawable.ic_delete, "Удалить", v -> MediaActions.trash(this, one));
         addAction(R.drawable.ic_more, "Ещё", v -> showMore(v, m));
     }
@@ -200,6 +202,7 @@ public class ViewerActivity extends Activity {
         Menu menu = pm.getMenu();
         menu.add(0, 1, 0, "Сведения");
         if (!m.video) menu.add(0, 2, 1, "Установить как…");
+        if (!m.video) menu.add(0, 6, 2, "Изменить в другом приложении");
         menu.add(0, 3, 2, "Открыть в другом приложении");
         if (m.inStore()) {
             menu.add(0, 4, 3, "Переименовать");
@@ -212,6 +215,7 @@ public class ViewerActivity extends Activity {
                 case 3: MediaActions.openWith(this, m); break;
                 case 4: MediaActions.rename(this, m); break;
                 case 5: MediaActions.move(this, Collections.singletonList(m)); break;
+                case 6: MediaActions.edit(this, m); break;
             }
             return true;
         });
@@ -221,6 +225,11 @@ public class ViewerActivity extends Activity {
     @Override
     protected void onActivityResult(int rc, int result, Intent data) {
         super.onActivityResult(rc, result, data);
+        if (rc == RC_PHOTO_EDIT) {
+            // The original may have been replaced: decode it again.
+            if (result == RESULT_OK) adapter.notifyItemChanged(pager.getCurrentItem());
+            return;
+        }
         List<MediaItem> done = MediaActions.onResult(this, rc, result, this::updateChrome);
         if (done == null) return;
         if (rc == MediaActions.RC_TRASH || rc == MediaActions.RC_DELETE || rc == MediaActions.RC_RESTORE) {
