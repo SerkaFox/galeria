@@ -396,7 +396,11 @@ public class ArchiveActivity extends Activity {
             i = new Intent(this, VideoActivity.class).setData(uri);
         } else {
             Intent view = new Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            startActivity(Intent.createChooser(view, "Открыть в"));
+            try {
+                startActivity(Intent.createChooser(view, "Открыть в"));
+            } catch (Exception e) {
+                Ui.toast(this, "Нет подходящего приложения");
+            }
             return;
         }
         startActivity(i);

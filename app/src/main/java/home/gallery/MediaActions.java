@@ -43,7 +43,7 @@ import java.util.concurrent.Executors;
  */
 final class MediaActions {
     static final int RC_TRASH = 101, RC_RESTORE = 102, RC_DELETE = 103, RC_FAVORITE = 104,
-            RC_UNFAVORITE = 105, RC_WRITE = 106;
+            RC_UNFAVORITE = 105, RC_WRITE = 106, RC_EDIT = 107;
 
     private static final String TAG = "MediaActions";
     private static final ExecutorService io = Executors.newSingleThreadExecutor();
@@ -99,7 +99,7 @@ final class MediaActions {
      * was not ours or the user said no. Rename / move finish asynchronously and then run afterWrite.
      */
     static List<MediaItem> onResult(Activity a, int rc, int result, Runnable afterWrite) {
-        if (rc < RC_TRASH || rc > RC_WRITE) return null;
+        if (rc < RC_TRASH || rc > RC_EDIT) return null;
         List<MediaItem> items = pending;
         List<ContentValues> values = pendingValues;
         pending = Collections.emptyList();
@@ -109,6 +109,8 @@ final class MediaActions {
             for (MediaItem m : items) m.favorite = rc == RC_FAVORITE;
         } else if (rc == RC_WRITE) {
             applyWrites(a, items, values, afterWrite);
+        } else if (rc == RC_EDIT && !items.isEmpty()) {
+            launchEditor(a, items.get(0), true);
         }
         return items;
     }
@@ -271,26 +273,51 @@ final class MediaActions {
                     .putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris(items));
         }
         i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        a.startActivity(Intent.createChooser(i, null));
+        launch(a, Intent.createChooser(i, null));
     }
 
+    /**
+     * The editor needs write access, and we can only pass on what we hold ourselves: for photos
+     * from MediaStore, ask Android for write access first (no dialog with "media management").
+     */
     static void edit(Activity a, MediaItem m) {
-        Intent i = new Intent(Intent.ACTION_EDIT).setDataAndType(m.uri, mime(m))
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
-        a.startActivity(Intent.createChooser(i, "Изменить в"));
+        if (m.inStore()) {
+            request(a, Collections.singletonList(m),
+                    MediaStore.createWriteRequest(a.getContentResolver(), Collections.singletonList(m.uri)), RC_EDIT);
+        } else {
+            launchEditor(a, m, false);
+        }
+    }
+
+    private static void launchEditor(Activity a, MediaItem m, boolean canWrite) {
+        int flags = Intent.FLAG_GRANT_READ_URI_PERMISSION | (canWrite ? Intent.FLAG_GRANT_WRITE_URI_PERMISSION : 0);
+        Intent i = new Intent(Intent.ACTION_EDIT).setDataAndType(m.uri, mime(m)).addFlags(flags);
+        launch(a, Intent.createChooser(i, "Изменить в"));
+    }
+
+    /** Never let another app's absence or a refused grant crash the gallery. */
+    private static void launch(Activity a, Intent i) {
+        try {
+            a.startActivity(i);
+        } catch (ActivityNotFoundException e) {
+            Ui.toast(a, "Нет подходящего приложения");
+        } catch (SecurityException e) {
+            Log.w(TAG, "launch refused", e);
+            Ui.toast(a, "Android не разрешил передать файл");
+        }
     }
 
     static void setAs(Activity a, MediaItem m) {
         Intent i = new Intent(Intent.ACTION_ATTACH_DATA).setDataAndType(m.uri, mime(m))
                 .putExtra("mimeType", mime(m))
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        a.startActivity(Intent.createChooser(i, "Установить как"));
+        launch(a, Intent.createChooser(i, "Установить как"));
     }
 
     static void openWith(Activity a, MediaItem m) {
         Intent i = new Intent(Intent.ACTION_VIEW).setDataAndType(m.uri, mime(m))
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        a.startActivity(Intent.createChooser(i, "Открыть в"));
+        launch(a, Intent.createChooser(i, "Открыть в"));
     }
 
     // --- details ---
