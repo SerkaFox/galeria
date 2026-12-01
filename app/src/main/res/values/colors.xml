@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg">#F7F8FA</color>
+    <color name="surface">#FFFFFF</color>
+    <color name="text">#1B1C1F</color>
+    <color name="text2">#6B6F76</color>
+    <color name="icon">#3A3D42</color>
+    <color name="accent">#2F6FED</color>
+    <color name="placeholder">#E6E8EC</color>
+    <color name="selected_bg">#DCE6FB</color>
+    <color name="nav_pill">#DCE6FB</color>
+    <color name="launcher_bg">#2F6FED</color>
+</resources>
