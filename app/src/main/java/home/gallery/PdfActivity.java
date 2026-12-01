@@ -221,7 +221,17 @@ public class PdfActivity extends Activity implements PdfPageView.Host {
             if (r - l != or - ol) applyListWidth();
         });
         pinch.addView(hscroll, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        pinch.setListener((factor, fx, fy) -> setZoom(zoom * factor, fx, fy));
+        pinch.setListener(new PinchFrame.Listener() {
+            @Override
+            public void onPinchEnd(float factor, float fx, float fy) {
+                setZoom(zoom * factor, fx, fy);
+            }
+
+            @Override
+            public void onDoubleTap(float x, float y) {
+                setZoom(zoom > 1.05f ? 1f : 2.5f, x, y);
+            }
+        });
         body.addView(pinch, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         progress = new ProgressBar(this);
         body.addView(progress, new FrameLayout.LayoutParams(Ui.dp(this, 48), Ui.dp(this, 48), Gravity.CENTER));
@@ -337,6 +347,7 @@ public class PdfActivity extends Activity implements PdfPageView.Host {
 
     private void setTool(int t) {
         tool = t;
+        pinch.doubleTapEnabled = t == PdfPageView.TOOL_VIEW;
         buildToolbar();
         adapter.notifyDataSetChanged();
     }
