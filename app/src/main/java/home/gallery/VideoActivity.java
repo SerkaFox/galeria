@@ -23,6 +23,7 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.Log;
 import android.util.Rational;
 import android.util.TypedValue;
 import android.view.GestureDetector;
@@ -42,6 +43,9 @@ import android.widget.SeekBar;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
+
+import java.io.File;
+import java.io.InputStream;
 
 /**
  * Video player: double-tap to skip, swipe to seek / change volume / brightness, speed, loop,
@@ -315,6 +319,13 @@ public class VideoActivity extends Activity implements TextureView.SurfaceTextur
 
     private void open() {
         release();
+        if (isEmptyFile()) {
+            // Пустой файл (например, недописанная запись эфира): MediaPlayer на нём не ошибается,
+            // а падает — поэтому проверяем заранее.
+            Ui.toast(this, "Видео пустое — файл не дописан или повреждён");
+            finish();
+            return;
+        }
         player = new MediaPlayer();
         player.setAudioAttributes(new AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MOVIE).build());
@@ -326,6 +337,31 @@ public class VideoActivity extends Activity implements TextureView.SurfaceTextur
             finish();
             return;
         }
+        // На битом файле setDataSource не всегда бросает исключение: плеер молча уходит в состояние
+        // ошибки, и следующий вызов (раньше — prepareAsync) ронял всё приложение IllegalStateException.
+        try {
+            prepare();
+        } catch (IllegalStateException e) {
+            Log.w("Video", "player in error state for " + (path != null ? path : uri), e);
+            release();
+            Ui.toast(this, "Не удалось воспроизвести видео: файл повреждён");
+            finish();
+        }
+    }
+
+    /** Есть ли в файле хоть один байт (по пути или по content://-ссылке). */
+    private boolean isEmptyFile() {
+        try {
+            if (path != null) return new File(path).length() == 0;
+            try (InputStream in = getContentResolver().openInputStream(uri)) {
+                return in == null || in.read() < 0;
+            }
+        } catch (Exception e) {
+            return false;   // не смогли проверить — пусть разбирается сам плеер
+        }
+    }
+
+    private void prepare() {
         player.setSurface(surface);
         player.setLooping(loop);
         player.setOnVideoSizeChangedListener((mp, w, h) -> {
